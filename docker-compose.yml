@@ -16,29 +16,34 @@ services:
       - influxdb
     environment:
       <<: *global-environment
+    restart: unless-stopped
 
   influxdb:
-    image: influxdb:2.7
+    image: influxdb:2.7@sha256:b8d940ca9376f85118260f5b6bd236b8a00b1749c3350c5578d4cde8e27f31f2
     volumes:
-      - influxdb-data:/var/lib/influxdb
+      # 2.x paths. Mounting the 1.x path /var/lib/influxdb leaves data in an anonymous volume.
+      - influxdb-data:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2
     environment:
       <<: *global-environment
       DOCKER_INFLUXDB_INIT_MODE: setup
       TZ: Etc/UTC
     ports:
       - "8086:8086"
+    restart: unless-stopped
 
   mosquitto:
-    image: eclipse-mosquitto:2.0
+    image: eclipse-mosquitto:2.0@sha256:212f89e1eaeb2c322d6441b64396e3346026674db8fa9c27beac293405c32b3c
     ports:
       - "1883:1883"
     volumes:
       - mosquitto-data:/mosquitto/data
       - mosquitto-log:/mosquitto/log
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
+    restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:10.4.7
+    image: grafana/grafana:10.4.7@sha256:578309639f1343b02883d7d4fc2b7f3783747a9f53e7b3ec34224e92eedb55ad
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana-provisioning/datasources:/etc/grafana/provisioning/datasources
@@ -51,22 +56,21 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: admin  # Change 'grafanapass' to your preferred password
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_API_KEY: "p7hV9Z2X!kL3zNfB6QkM1cD4xS2jH8rG"
-      # Host/path fix for LAN access. Grafana's default has
-      # domain=localhost and http_port=3000; some resources embed those
-      # values as absolute URLs, so browsers on other devices fail to
-      # load JS/CSS. Setting domain to the mac's LAN IP + matching the
-      # externally-exposed port makes all embedded paths correct.
-      GF_SERVER_DOMAIN: "192.168.1.148"
+      # Grafana's default domain=localhost:3000 leaks into absolute URLs and
+      # breaks JS/CSS loading from other devices. Use the base station's
+      # mDNS name (set with scutil --set LocalHostName bass-mini).
+      GF_SERVER_DOMAIN: "bass-mini.local"
       GF_SERVER_HTTP_PORT: "3000"
-      GF_SERVER_ROOT_URL: "http://192.168.1.148/"
+      GF_SERVER_ROOT_URL: "http://bass-mini.local/"
       GF_SERVER_SERVE_FROM_SUB_PATH: "false"
       # Some Grafana builds require anonymous access to /api/frontend/settings
       # for the frontend JS to bootstrap. Party is LAN-only anyway.
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+    restart: unless-stopped
 
   ntp:
-    image: cturra/ntp
+    image: cturra/ntp@sha256:7224d4e7c7833aabbcb7dd70c46c8a8dcccda365314c6db047b9b10403ace3bc
     restart: always
     ports:
       - "123:123/udp"
@@ -85,7 +89,7 @@ services:
   # 4. Set port to 12201, click Save
 
   graylog:
-    image: graylog/graylog:5.2
+    image: graylog/graylog:5.2@sha256:3f4aa0885cd3e30442e5f7e1b2361f57773831bb84515386eb5dfa6f426fc1d7
     volumes:
       - graylog-data:/usr/share/graylog/data
     ports:
@@ -106,13 +110,13 @@ services:
     restart: unless-stopped
 
   mongo:
-    image: mongo:6.0
+    image: mongo:6.0@sha256:8b6d8f5bbedb25cb73517b65cf99f13aeb75ad5b157a56c479287a840bbad3ac
     volumes:
       - mongo-data:/data/db
     restart: unless-stopped
 
   opensearch:
-    image: opensearchproject/opensearch:2.11.0
+    image: opensearchproject/opensearch:2.11.0@sha256:2f49c399988df5c9a3b25a05ec78ea75ac4b39ae76e1d2609f94a653224bb24b
     environment:
       - discovery.type=single-node
       - plugins.security.disabled=true
@@ -123,6 +127,7 @@ services:
 
 volumes:
   influxdb-data:
+  influxdb-config:
   grafana-data:
   mosquitto-data:
   mosquitto-log:

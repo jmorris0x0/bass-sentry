@@ -5,20 +5,26 @@
 NODES ?= sound-pi-1 sound-pi-2 sound-pi-3
 SSH_USER ?= sound
 SERVICE = bass_sentry_remote_node
+ADVERTISE_LABEL = com.bass-sentry.advertise
+ADVERTISE_PLIST = $(HOME)/Library/LaunchAgents/$(ADVERTISE_LABEL).plist
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage: make \033[36m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } ' $(MAKEFILE_LIST)
 
 run: ## Start all services (builds if needed)
 	docker compose up -d --build
-	@pkill -f advertise-service.sh 2>/dev/null || true
-	@sleep 1
-	@nohup ./advertise-service.sh >/tmp/bass-advertise.log 2>&1 &
+	@# base-station-setup.sh installs the advert as a launchd job; don't start a second copy.
+	@if [ -f $(ADVERTISE_PLIST) ]; then \
+	  launchctl kickstart -k gui/$$(id -u)/$(ADVERTISE_LABEL); \
+	else \
+	  pkill -f advertise-service.sh 2>/dev/null || true; sleep 1; \
+	  nohup ./advertise-service.sh >/tmp/bass-advertise.log 2>&1 & \
+	fi
 	@echo "\n✓ Bass Sentry running and advertised on network"
 
 stop: ## Stop all services
 	docker compose down
-	pkill -f advertise-service.sh || true
+	@[ -f $(ADVERTISE_PLIST) ] || pkill -f advertise-service.sh || true
 
 install: ## Install all dependencies
 	pip install -r master-node/requirements.txt

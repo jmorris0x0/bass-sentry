@@ -1,12 +1,31 @@
-paho-mqtt>=2.0.0
-pandas
-influxdb-client
+paho-mqtt==2.1.0
+pandas==3.0.3
+influxdb-client==1.50.0
 zeroconf==0.33.4
-jsonschema
-scipy
+jsonschema==4.26.0
+scipy==1.17.1
 
 # Pluggable transport dependencies (optional)
-requests>=2.25.0
-pyserial>=3.5
-cryptography>=3.4.0  # For LoRa encryption (AES-128)
+requests==2.34.2
+pyserial==3.5
+cryptography==49.0.0  # For LoRa encryption (AES-128)
 # adafruit-circuitpython-rfm9x  # Only needed for LoRa hardware (Raspberry Pi with LoRa HAT)
+
+# Transitive
+attrs==26.1.0
+certifi==2026.6.17
+cffi==2.1.0
+charset-normalizer==3.4.9
+idna==3.18
+ifaddr==0.2.0
+jsonschema-specifications==2025.9.1
+numpy==2.4.6
+packaging==26.2
+pycparser==3.0
+python-dateutil==2.9.0.post0
+reactivex==4.1.0
+referencing==0.37.0
+rpds-py==2026.6.3
+six==1.17.0
+typing_extensions==4.16.0
+urllib3==2.7.0

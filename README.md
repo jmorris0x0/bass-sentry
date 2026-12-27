@@ -58,11 +58,12 @@ See [TRANSPORTS.md](docs/TRANSPORTS.md) for complete transport guide.
 
 ## Installation and Setup
 
-### Master Node
+### Master Node (Mac base station)
 
-1. Advertise master node: `./advertise-service.sh &`
-2. Build master node: `docker compose build`
-3. Boot master node: `docker compose up`
+1. Hostname: `sudo scutil --set LocalHostName bass-mini`. Grafana is served at http://bass-mini.local/.
+2. For unattended running: FileVault off, auto-login on, Docker Desktop "Start when you sign in" on.
+3. `./base-station-setup.sh`: runs the mDNS advert as a launchd job, disables sleep, powers back on after an outage, and checks step 2.
+4. `make run`
 
 ### Remote Nodes (Raspberry Pi)
 
