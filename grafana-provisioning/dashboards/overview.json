@@ -87,7 +87,7 @@
               },
               {
                 "color": "dark-red",
-                "value": 105
+                "value": 100
               }
             ]
           }
@@ -148,11 +148,11 @@
               },
               {
                 "color": "#EAB839",
-                "value": 95
+                "value": 90
               },
               {
                 "color": "red",
-                "value": 105
+                "value": 100
               }
             ]
           }
