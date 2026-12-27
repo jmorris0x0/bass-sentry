@@ -12,14 +12,14 @@ This document outlines UX issues identified during review and proposed improveme
 | 1.2 | Add template variables for locations | ✅ Done |
 | 1.3 | Add node health panel | ✅ Done |
 | 2.1 | Cross-correlation waveform visualization | ✅ Done |
-| 2.2 | Venue map dashboard | ✅ Done (custom web dashboard) |
-| 2.3 | Distance radar visualization | ✅ Done (custom web dashboard) |
+| 2.2 | Venue map dashboard | Removed (web dashboard deleted) |
+| 2.3 | Distance radar visualization | Removed (web dashboard deleted) |
 | 3.1 | Pre-built Pi image with cloud-init | ✅ Done |
 | 3.2 | Ansible playbook for fleet deployment | ✅ Done |
 | 3.3 | Calibration workflow | ✅ Done |
 | 4.1 | Event manager dashboard | ⏳ Future |
 | 4.2 | Alerting configuration | ✅ Done |
-| 4.3 | Mobile-optimized view | ⏳ Future (web dashboard is responsive) |
+| 4.3 | Mobile-optimized view | ⏳ Future |
 
 **Completed:**
 - Moved distances dashboard to auto-provisioning folder
@@ -28,8 +28,6 @@ This document outlines UX issues identified during review and proposed improveme
 - Added heartbeat writing to InfluxDB in node_manager.py
 - Created node_health.json dashboard with status table, message stats, buffer monitoring
 - Added correlation waveform PNG generation (matplotlib) with auto-save
-- Created Flask web server (`web/server.py`) for custom dashboard
-- Created custom web dashboard with distance radar, waveform display, node health
 - Created Ansible playbook for fleet deployment (`deployment/ansible/`)
 - Created cloud-init config for Raspberry Pi provisioning (`deployment/cloud-init/`)
 - Created calibration script (`tools/calibrate.py`)

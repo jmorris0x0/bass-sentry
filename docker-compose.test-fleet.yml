@@ -45,30 +45,6 @@ services:
     networks:
       - bass-sentry-net
 
-  # Web dashboard for correlation visualization
-  web-dashboard:
-    build:
-      context: .
-      dockerfile: web/Dockerfile
-    depends_on:
-      - influxdb
-      - master-node
-      - mosquitto
-    ports:
-      - "5001:5000"
-    environment:
-      INFLUXDB_URL: "http://influxdb:8086"
-      INFLUXDB_TOKEN: "83A24B9B-BBF6-4A19-B9F5-5806D4BA8FBD"
-      INFLUXDB_ORG: "myorg"
-      INFLUXDB_BUCKET: "mybucket"
-      CORRELATION_IMAGE_DIR: "/tmp/correlation_images"
-      MQTT_HOST: "mosquitto"
-      MQTT_PORT: "1883"
-    volumes:
-      - correlation-images:/tmp/correlation_images
-    networks:
-      - bass-sentry-net
-
   influxdb:
     image: influxdb:2.7
     volumes:
@@ -259,4 +235,3 @@ volumes:
   graylog-test-data:
   mongo-test-data:
   opensearch-test-data:
-  correlation-images:
