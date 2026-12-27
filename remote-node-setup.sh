@@ -53,6 +53,8 @@ User=$USER
 WantedBy=multi-user.target
 EOL
 
+sudo "$REPO_DIR/remote-node-os-config.sh"
+
 # Enable and start the service
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE_NAME.service"

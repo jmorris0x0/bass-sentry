@@ -169,6 +169,7 @@ class TransportHandler:
         self.messages_sent = 0
         self.messages_failed = 0
         self.messages_buffered = 0
+        self.messages_dropped = 0
         self.heartbeats_sent = 0
 
         # Audio-health tracking: recorder-derived messages update this.
@@ -279,11 +280,21 @@ class TransportHandler:
     def publisher(self):
         """Publisher thread that handles message queue with offline buffering."""
         last_transport_connected = True
+        offline_since = None
+        last_offline_log = 0.0
+        dropped_at_offline = 0
         while self._running:
             try:
                 # On reconnect edge, burst-drain the buffer in original order
                 # before pulling any new messages from the queue.
                 now_transport_connected = self.transport.is_connected()
+                if now_transport_connected and offline_since is not None:
+                    logger.info(
+                        f"Back online after {time.monotonic() - offline_since:.0f}s, "
+                        f"{len(self.offline_buffer)} buffered, "
+                        f"{self.messages_dropped - dropped_at_offline} dropped"
+                    )
+                    offline_since = None
                 if (
                     now_transport_connected
                     and not last_transport_connected
@@ -318,14 +329,25 @@ class TransportHandler:
                             f"({len(self.offline_buffer)} in buffer)"
                         )
                 else:
-                    # Not connected - buffer for later
+                    # Not connected - buffer for later; a full deque drops the oldest
+                    if len(self.offline_buffer) == self.offline_buffer.maxlen:
+                        self.messages_dropped += 1
                     self.offline_buffer.append(message)
                     self.messages_buffered += 1
 
-                    # Log buffer status periodically
-                    if len(self.offline_buffer) % 10 == 0:
+                    now = time.monotonic()
+                    if offline_since is None:
+                        offline_since = last_offline_log = now
+                        dropped_at_offline = self.messages_dropped
                         logger.warning(
-                            f"Offline: buffered {len(self.offline_buffer)} messages"
+                            f"Offline: buffering up to {self.offline_buffer.maxlen} messages"
+                        )
+                    elif now - last_offline_log >= 60:
+                        last_offline_log = now
+                        logger.warning(
+                            f"Still offline after {now - offline_since:.0f}s: "
+                            f"{len(self.offline_buffer)} buffered, "
+                            f"{self.messages_dropped - dropped_at_offline} dropped"
                         )
 
                     # Don't spin too fast when offline

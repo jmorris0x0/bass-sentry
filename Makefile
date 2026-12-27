@@ -1,4 +1,4 @@
-.PHONY: help install test lint format clean run stop all fleet-update fleet-status fleet-logs
+.PHONY: help install test lint format clean run stop all fleet-update fleet-os-config fleet-status fleet-logs
 
 .DEFAULT_GOAL := help
 
@@ -54,6 +54,11 @@ all: clean lint test ## Clean, lint, and test everything
 fleet-update: ## git pull + restart service on every node in $(NODES)
 	@for h in $(NODES); do echo "== $$h =="; \
 	  ssh $(SSH_USER)@$$h.local 'cd bass-sentry && git pull --ff-only && sudo systemctl restart $(SERVICE)' ; \
+	done
+
+fleet-os-config: ## git pull + apply remote-node-os-config.sh (watchdog, RAM journal) on every node
+	@for h in $(NODES); do echo "== $$h =="; \
+	  ssh $(SSH_USER)@$$h.local 'cd bass-sentry && git pull --ff-only && sudo ./remote-node-os-config.sh' ; \
 	done
 
 fleet-status: ## Show service state on every node

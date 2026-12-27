@@ -79,6 +79,7 @@ The bootstrap installs system packages, clones the repo, creates a venv, and reg
 
 Fleet ops from your workstation (see `Makefile`):
 - `make fleet-update` — `git pull` + service restart on all nodes
+- `make fleet-os-config` — `git pull` + hardware watchdog and in-RAM journal (`remote-node-os-config.sh`)
 - `make fleet-status` — active/inactive per node
 - `make fleet-logs` — tail 20 lines of `journalctl` per node
 

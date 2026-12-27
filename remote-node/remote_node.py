@@ -83,6 +83,14 @@ _CACHED_GRAYLOG_HOST = _SENTINEL
 _GRAYLOG_LOGGED = False
 # Maximum queue size to prevent memory exhaustion (max ~30 seconds of buffering)
 MAX_QUEUE_SIZE = 60  # 60 chunks = 30 seconds at 2 Hz
+# Chunk clock loop: critically damped, time constant about 2/SLEW_KP chunks (~4 min).
+SLEW_KP = 1 / 256
+SLEW_KI = SLEW_KP**2 / 4
+MAX_RATE_ERROR = 500e-6  # clamp on the estimated sound card rate error
+STEP_THRESHOLD_NS = int(0.5 * TP_FACTOR)
+EVENT_LOG_INTERVAL = 60  # seconds between audio event summaries
+CLOCK_LOG_INTERVAL = 600  # seconds between audio clock rate reports
+DISCONNECTED_EXIT_SECONDS = 300
 
 
 def setup_logging():
@@ -197,78 +205,120 @@ def get_ntp_offset(ntp_server="pool.ntp.org"):
 def callback(
     indata,
     frames,
-    time,
+    time_info,
     status,
     data_queue,
-    initial_time,
+    clock,
     ns_between_messages,
     sample_counter,
-    time_sync,
+    events,
     overflow_counter=None,
 ):
-    # Never call setup_logging() inside this function — it runs on the
-    # PortAudio callback thread and any blocking work (mDNS lookup,
-    # handler-init, filesystem probes) delays the callback long enough
-    # to cause the very input_overflow this function was trying to log.
-    # Use the module-level logger directly; setup_logging has already
-    # run in main() before this callback ever fires.
-    logger = logging.getLogger(__name__)
-
+    # Runs on the PortAudio thread: no logging or other blocking work, or the
+    # delay itself causes input overflows. The recorder loop reports `events`.
     if status:
-        status_flags = str(status).replace("CallbackFlags.", "") if status else "None"
-        logger.warning(f"Status flags: {status_flags}")
         if status.input_overflow:
-            # Count overflows in shared memory so the sender subprocess
-            # can report the total in each heartbeat.
+            # Shared with the sender subprocess, which reports it in heartbeats.
             if overflow_counter is not None:
                 with overflow_counter.get_lock():
                     overflow_counter.value += 1
-            logger.warning(
-                "Input overflow - buffer may be too small or system too slow, data may be lost!"
-            )
+        else:
+            events["other_status"] += 1
+            events["last_status"] = str(status)
 
     # Check queue size to prevent memory exhaustion
     if data_queue.qsize() >= MAX_QUEUE_SIZE:
-        logger.error(
-            f"Queue full ({data_queue.qsize()} items), dropping audio chunk! "
-            f"Sender process may be too slow or stalled."
-        )
+        events["queue_full_drops"] += 1
         # Still increment counter to maintain timestamp consistency
         sample_counter.value += 1
         return
 
-    # Calculate timestamp with drift compensation
-    base_timestamp = initial_time + sample_counter.value * ns_between_messages
+    # Chunk times follow the system clock through a second-order loop: the
+    # sound card's drift is slewed out in microseconds per chunk, so the
+    # timeline stays continuous. Only a gap in the audio or a clock step
+    # (error over STEP_THRESHOLD_NS) jumps it, and starts a new epoch.
+    now_ns = time.time_ns()
+    n = sample_counter.value
+    if clock["t_last"] is None:
+        t = float(now_ns)
+    else:
+        predicted = clock["t_last"] + (n - clock["n_last"]) * clock["period_ns"]
+        err = now_ns - predicted
+        if abs(err) > STEP_THRESHOLD_NS:
+            # The learned sound card rate survives the step; it's a property of the crystal.
+            t = float(now_ns)
+            clock["epoch"] += 1
+            events["steps"] += 1
+            events["last_step_ms"] = err / 1e6
+        else:
+            clock["period_ns"] = min(
+                max(clock["period_ns"] + SLEW_KI * err, ns_between_messages * (1 - MAX_RATE_ERROR)),
+                ns_between_messages * (1 + MAX_RATE_ERROR),
+            )
+            t = predicted + SLEW_KP * err
+    clock["t_last"], clock["n_last"] = t, n
 
-    # Apply time sync offset (converted to nanoseconds)
-    offset_ns = int(time_sync.get_offset() * TP_FACTOR)
-    timestamp = base_timestamp + offset_ns
-
-    logger.debug(
-        f"ns_between_messages: {ns_between_messages}, sample_counter: {sample_counter.value}, "
-        f"timestamp: {timestamp}, offset: {offset_ns}ns"
-    )
-    data_queue.put((indata.copy(), timestamp))
+    data_queue.put((indata.copy(), int(t), n, clock["epoch"]))
     sample_counter.value += 1
 
 
-def recorder(data_queue, sample_counter, time_sync_manager, overflow_counter=None):
+def recorder(data_queue, sample_counter, overflow_counter=None):
     logger = setup_logging()
 
-    # Get initial offset from time sync
-    ntp_offset = time_sync_manager.get_offset()
-    initial_time = int((time.time_ns() + ntp_offset * TP_FACTOR))
     ns_between_messages = int(TP_FACTOR / SENDING_RATE)
+    clock = {
+        "t_last": None,
+        "n_last": 0,
+        "period_ns": float(ns_between_messages),
+        "epoch": 0,
+    }
+    events = {
+        "other_status": 0,
+        "last_status": None,
+        "queue_full_drops": 0,
+        "steps": 0,
+        "last_step_ms": 0.0,
+    }
 
     callback_with_queue = partial(
         callback,
         data_queue=data_queue,
-        initial_time=initial_time,
+        clock=clock,
         ns_between_messages=ns_between_messages,
         sample_counter=sample_counter,
-        time_sync=time_sync_manager,
+        events=events,
         overflow_counter=overflow_counter,
     )
+
+    reported = {"overflows": 0, "other_status": 0, "queue_full_drops": 0, "steps": 0}
+    last_report = [time.monotonic()]
+    last_clock_report = [time.monotonic()]
+
+    def report_events():
+        overflows = overflow_counter.value if overflow_counter is not None else 0
+        current = {
+            "overflows": overflows,
+            "other_status": events["other_status"],
+            "queue_full_drops": events["queue_full_drops"],
+            "steps": events["steps"],
+        }
+        delta = {k: current[k] - reported[k] for k in current}
+        if any(delta.values()):
+            logger.warning(
+                f"Audio events in last {EVENT_LOG_INTERVAL}s: "
+                f"overflows +{delta['overflows']} (total {overflows}), "
+                f"other status +{delta['other_status']} (last {events['last_status']}), "
+                f"queue-full drops +{delta['queue_full_drops']}, "
+                f"clock steps +{delta['steps']} (last {events['last_step_ms']:+.0f} ms)"
+            )
+            reported.update(current)
+
+    def report_clock():
+        rate_ppm = (clock["period_ns"] / ns_between_messages - 1) * 1e6
+        logger.info(
+            f"Audio clock: {rate_ppm:+.1f} ppm vs system clock, "
+            f"epoch {clock['epoch']}, chunk {clock['n_last']}"
+        )
 
     # Watchdog: track when a callback last fired so we can detect a silently-dead
     # audio stream (USB device reset does not raise, callbacks just stop).
@@ -345,13 +395,12 @@ def recorder(data_queue, sample_counter, time_sync_manager, overflow_counter=Non
                 last_callback[0] = time.monotonic()
                 continue
 
-            # Periodically log time sync status
-            if sample_counter.value % (SENDING_RATE * 60) == 0:  # Every minute
-                stats = time_sync_manager.get_stats()
-                logger.debug(
-                    f"Time sync: offset={stats['last_offset_seconds']*1000:.1f}ms, "
-                    f"drift={stats['drift_ppm']:.2f}ppm"
-                )
+            if time.monotonic() - last_report[0] >= EVENT_LOG_INTERVAL:
+                last_report[0] = time.monotonic()
+                report_events()
+            if time.monotonic() - last_clock_report[0] >= CLOCK_LOG_INTERVAL:
+                last_clock_report[0] = time.monotonic()
+                report_clock()
     except KeyboardInterrupt:
         try:
             stream.stop()
@@ -400,10 +449,24 @@ def sender(data_queue, config, overflow_counter=None):
     # Extract location from the config
     location = config.get("location", "")
 
+    disconnected_since = None
     try:
         while True:
+            # After a long disconnect, exit so systemd restarts the service and
+            # it rediscovers the base station, whose address may have changed.
+            if telemetry.handler.transport.is_connected():
+                disconnected_since = None
+            elif disconnected_since is None:
+                disconnected_since = time.monotonic()
+            elif time.monotonic() - disconnected_since > DISCONNECTED_EXIT_SECONDS:
+                logger.error(
+                    f"Disconnected from base station for {DISCONNECTED_EXIT_SECONDS}s, "
+                    f"exiting to rediscover it"
+                )
+                sys.exit(1)
+
             try:
-                data, timestamp = data_queue.get(timeout=1)
+                data, timestamp, chunk_index, clock_epoch = data_queue.get(timeout=1)
             except multiprocessing.queues.Empty:
                 continue
 
@@ -446,6 +509,10 @@ def sender(data_queue, config, overflow_counter=None):
                     "sample_rate": RATE,
                     "bit_depth": BIT_DEPTH,
                     "location": location,
+                    # Uncorrected timeline: chunk counter since process start and
+                    # the clock epoch, which changes at every clock step.
+                    "chunk_index": chunk_index,
+                    "clock_epoch": clock_epoch,
                 },
             }
 
@@ -483,8 +550,8 @@ def main():
     )
     args = parser.parse_args()
 
-    # Python 3.13+ on Debian defaults to spawn, which requires picklable Process args.
-    # TimeSync holds a threading.Lock and is passed into a Process below, so force fork.
+    # Python 3.13+ on Debian defaults to spawn; fork keeps the children from
+    # re-importing this module and re-querying audio devices.
     multiprocessing.set_start_method("fork", force=True)
 
     logger = setup_logging()
@@ -493,38 +560,12 @@ def main():
     with open(args.config, "r") as f:
         config = json.load(f)
 
-    # Initialize continuous time synchronization
+    # Logs the system clock's offset from NTP; chunk timestamps don't use it.
     logger.info(f"Starting time sync with server: {args.ntp_server}")
     time_sync_manager = TimeSync(
         ntp_server=args.ntp_server, sync_interval=args.sync_interval
     )
     time_sync_manager.start()
-
-    # Wait until the OS wallclock is close to true time before letting the
-    # recorder capture initial_time. On a fresh boot the Pi's local clock
-    # can be minutes behind reality; systemd-timesyncd steps it forward
-    # asynchronously. If we capture initial_time during that window we
-    # bake a huge offset into every chunk timestamp for the rest of the
-    # process's life — invisible on dashboards but silently breaks
-    # cross-node correlation. Poll TimeSync's own view of the offset;
-    # proceed once it's under 500 ms or 60 s have elapsed (fail-open so
-    # we don't refuse to start if NTP is unreachable at the venue).
-    logger.info("Waiting for clock to converge to NTP...")
-    wait_start = time.monotonic()
-    while True:
-        offset = abs(time_sync_manager.get_offset())
-        if offset < 0.5:
-            logger.info(f"Clock converged: offset={offset*1000:.0f}ms")
-            break
-        elapsed = time.monotonic() - wait_start
-        if elapsed > 60:
-            logger.warning(
-                f"NTP wait timed out after {elapsed:.0f}s; proceeding with "
-                f"current offset={offset*1000:.0f}ms — timestamps may be off"
-            )
-            break
-        logger.info(f"Clock offset {offset*1000:.0f}ms > 500ms, waiting...")
-        time.sleep(2)
 
     # Use bounded queue to prevent memory exhaustion
     data_queue = multiprocessing.Queue(maxsize=MAX_QUEUE_SIZE)
@@ -533,7 +574,7 @@ def main():
 
     # Initialize processes with daemon=True
     recorder_process = multiprocessing.Process(
-        target=recorder, args=(data_queue, sample_counter, time_sync_manager, overflow_counter)
+        target=recorder, args=(data_queue, sample_counter, overflow_counter)
     )
     recorder_process.daemon = True  # Ensures it will close with main process
 
