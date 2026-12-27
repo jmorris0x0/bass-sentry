@@ -139,6 +139,8 @@ class DataManager:
                 self.handle_data_point(topic, payload)
         except (json.JSONDecodeError, ValueError) as e:
             logger.error(f"Failed to decode JSON from payload: {e}")
+        except Exception:
+            logger.exception(f"Dropping message on topic '{topic}'")
 
     def subscribe_to_topics_periodically(self):  # Corrected
         while True:
@@ -164,7 +166,19 @@ class DataManager:
 
     def on_connect(self, client, userdata, flags, reason_code, properties):
         logger.info(f"Connected to MQTT broker with result code {reason_code}")
+        # Clean session: the broker forgets subscriptions on reconnect.
+        self.subscribed_topics.clear()
         self.subscribe_to_topics()
+
+    def mqtt_healthy(self):
+        """True while the MQTT connection is up and its network thread is alive."""
+        if self.use_transport:
+            return self.transport.is_connected()
+        # A callback exception kills paho's thread but leaves is_connected() True.
+        thread = getattr(self.mqtt_client, "_thread", None)
+        return self.mqtt_client.is_connected() and (
+            thread is None or thread.is_alive()
+        )
 
     def get_all_topics(self):
         # Use wildcard '#' to subscribe to all topics
@@ -188,6 +202,8 @@ class DataManager:
             logger.error(
                 f"Failed to decode JSON from payload: {message.payload.decode('utf-8')}"
             )
+        except Exception:
+            logger.exception(f"Dropping message on topic '{message.topic}'")
 
     def mqtt_loop_start(self):
         self.mqtt_client.loop_start()

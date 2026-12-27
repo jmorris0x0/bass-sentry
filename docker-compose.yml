@@ -7,8 +7,15 @@ x-environment: &global-environment
   DOCKER_INFLUXDB_INIT_BUCKET: mybucket
   DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: 83A24B9B-BBF6-4A19-B9F5-5806D4BA8FBD
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   master-node:
+    logging: *default-logging
     build:
       context: .
       dockerfile: master-node/Dockerfile
@@ -19,6 +26,7 @@ services:
     restart: unless-stopped
 
   influxdb:
+    logging: *default-logging
     image: influxdb:2.7@sha256:b8d940ca9376f85118260f5b6bd236b8a00b1749c3350c5578d4cde8e27f31f2
     volumes:
       # 2.x paths. Mounting the 1.x path /var/lib/influxdb leaves data in an anonymous volume.
@@ -33,6 +41,7 @@ services:
     restart: unless-stopped
 
   mosquitto:
+    logging: *default-logging
     image: eclipse-mosquitto:2.0@sha256:212f89e1eaeb2c322d6441b64396e3346026674db8fa9c27beac293405c32b3c
     ports:
       - "1883:1883"
@@ -43,6 +52,7 @@ services:
     restart: unless-stopped
 
   grafana:
+    logging: *default-logging
     image: grafana/grafana:10.4.7@sha256:578309639f1343b02883d7d4fc2b7f3783747a9f53e7b3ec34224e92eedb55ad
     volumes:
       - grafana-data:/var/lib/grafana
@@ -70,6 +80,7 @@ services:
     restart: unless-stopped
 
   ntp:
+    logging: *default-logging
     image: cturra/ntp@sha256:7224d4e7c7833aabbcb7dd70c46c8a8dcccda365314c6db047b9b10403ace3bc
     restart: always
     ports:
@@ -89,6 +100,7 @@ services:
   # 4. Set port to 12201, click Save
 
   graylog:
+    logging: *default-logging
     image: graylog/graylog:5.2@sha256:3f4aa0885cd3e30442e5f7e1b2361f57773831bb84515386eb5dfa6f426fc1d7
     volumes:
       - graylog-data:/usr/share/graylog/data
@@ -110,12 +122,14 @@ services:
     restart: unless-stopped
 
   mongo:
+    logging: *default-logging
     image: mongo:6.0@sha256:8b6d8f5bbedb25cb73517b65cf99f13aeb75ad5b157a56c479287a840bbad3ac
     volumes:
       - mongo-data:/data/db
     restart: unless-stopped
 
   opensearch:
+    logging: *default-logging
     image: opensearchproject/opensearch:2.11.0@sha256:2f49c399988df5c9a3b25a05ec78ea75ac4b39ae76e1d2609f94a653224bb24b
     environment:
       - discovery.type=single-node

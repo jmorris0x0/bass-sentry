@@ -3,9 +3,12 @@
 import json
 import logging
 import os
+import sys
 import time
 
 from node_manager import DataManager
+
+MQTT_UNHEALTHY_EXIT_SECONDS = 120
 
 logging.basicConfig(
     level=logging.DEBUG,
@@ -56,9 +59,20 @@ def main():
 
     data_manager.start()
 
+    unhealthy_since = None
     try:
         while True:
             time.sleep(1)
+            if data_manager.mqtt_healthy():
+                unhealthy_since = None
+            elif unhealthy_since is None:
+                unhealthy_since = time.monotonic()
+            elif time.monotonic() - unhealthy_since > MQTT_UNHEALTHY_EXIT_SECONDS:
+                # Exit so Docker's restart policy starts a fresh process.
+                logger.error(
+                    f"MQTT unhealthy for {MQTT_UNHEALTHY_EXIT_SECONDS}s, exiting"
+                )
+                sys.exit(1)
     except KeyboardInterrupt:
         pass
     finally:
