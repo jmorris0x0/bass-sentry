@@ -1,5 +1,6 @@
 """Tests for remote-node timestamping and offline logging."""
 
+import json
 import logging
 import os
 import sys
@@ -112,6 +113,30 @@ class TestChunkTimestamps:
             _, _, overflow, _ = run_callbacks([10**12, 10**12 + HALF_S], [status, status])
         assert overflow.value == 2
         assert caplog.records == []
+
+
+class TestSeriesIds:
+    def test_series_id_stable_across_chunks(self):
+        sys.path.insert(0, os.path.join(ROOT, "master-node"))
+        from correlation import DataHandler, ScalarTS
+        from processors import SignalProcessor
+
+        with open(os.path.join(ROOT, "remote-node", "dag_files", "pi-1.json")) as f:
+            processor = SignalProcessor(json.load(f))
+        handler = DataHandler()
+        rng = np.random.default_rng(0)
+        ids = []
+        for chunk_index in range(2):
+            message = remote_node.audio_message(
+                rng.normal(0, 1000, 22050), 10**18 + chunk_index * HALF_S,
+                chunk_index, 0, "Dance_Cave",
+            )
+            ids.append(sorted(
+                handler.get_instance_id("remote_node/sound-pi-1", out["metadata"], ScalarTS)
+                for out in processor.process(message)
+            ))
+        assert len(ids[0]) == 2
+        assert ids[0] == ids[1]
 
 
 class FakeTransport:

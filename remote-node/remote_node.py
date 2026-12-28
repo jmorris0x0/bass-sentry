@@ -411,6 +411,25 @@ def recorder(data_queue, sample_counter, overflow_counter=None):
         return
 
 
+def audio_message(np_data, timestamp, chunk_index, clock_epoch, location):
+    return {
+        "data_type": "audio_chunk",
+        "data": np_data.tolist(),
+        "timestamp": timestamp,
+        "time_precision": TIME_PRECISION,
+        # Uncorrected timeline: chunk counter since process start and the clock
+        # epoch, which changes at every clock step. Not metadata: metadata is
+        # copied into every output and must stay constant within a series.
+        "chunk_index": chunk_index,
+        "clock_epoch": clock_epoch,
+        "metadata": {
+            "sample_rate": RATE,
+            "bit_depth": BIT_DEPTH,
+            "location": location,
+        },
+    }
+
+
 def sender(data_queue, config, overflow_counter=None):
     logger = setup_logging()
 
@@ -499,22 +518,9 @@ def sender(data_queue, config, overflow_counter=None):
             prev_timestamp = timestamp
 
             np_data = np.frombuffer(data, dtype=np.int16).astype(float)
-
-            audio_data = {
-                "data_type": "audio_chunk",
-                "data": np_data.tolist(),
-                "timestamp": timestamp,
-                "time_precision": TIME_PRECISION,
-                "metadata": {
-                    "sample_rate": RATE,
-                    "bit_depth": BIT_DEPTH,
-                    "location": location,
-                    # Uncorrected timeline: chunk counter since process start and
-                    # the clock epoch, which changes at every clock step.
-                    "chunk_index": chunk_index,
-                    "clock_epoch": clock_epoch,
-                },
-            }
+            audio_data = audio_message(
+                np_data, timestamp, chunk_index, clock_epoch, location
+            )
 
             processed_data_list = signal_processor.process(audio_data)
 
