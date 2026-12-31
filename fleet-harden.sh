@@ -52,7 +52,7 @@ pending=("${NODES[@]}")
 while [ ${#pending[@]} -gt 0 ]; do
   still=()
   for n in "${pending[@]}"; do
-    if base "ping -c 1 -t 3 $n.local >/dev/null 2>&1"; then
+    if base "ping -c 1 -W 3000 $n.local >/dev/null 2>&1"; then
       harden "$n" || still+=("$n")
     else
       [ $WATCH = 1 ] && still+=("$n") || log "$n: not reachable"
