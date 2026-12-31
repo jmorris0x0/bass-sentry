@@ -25,8 +25,13 @@ CMDLINE_TXT=/boot/firmware/cmdline.txt
 [ -f "$CMDLINE_TXT" ] || CMDLINE_TXT=/boot/cmdline.txt
 grep -q 'fsck.repair=yes' "$CMDLINE_TXT" || sed -i '1 s/$/ fsck.repair=yes/' "$CMDLINE_TXT"
 
-# Reboot after 10 minutes without reaching the gateway. A stuck Wi-Fi driver
-# never recovers on its own; the watchdog doesn't fire because the system still runs.
+# NetworkManager stops autoconnecting after a few failed associations
+# (it blames the PSK) and waits for a reboot. Retry forever instead.
+nmcli -g NAME,TYPE connection show | awk -F: '$2 == "802-11-wireless" {print $1}' \
+  | while IFS= read -r c; do nmcli connection modify "$c" connection.autoconnect-retries 0; done
+
+# Re-activate Wi-Fi at 3 and 6 minutes without the gateway, reboot at 10. A stuck
+# Wi-Fi driver never recovers on its own; the watchdog doesn't fire because the system still runs.
 cat > /usr/local/sbin/bass-sentry-netwatch <<'EOL'
 #!/bin/bash
 LIMIT_MINUTES=10
@@ -39,6 +44,10 @@ fi
 n=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$STATE"
 logger -t bass-sentry-netwatch "gateway ${gw:-none} unreachable for $n min"
+if [ "$n" -eq 3 ] || [ "$n" -eq 6 ]; then
+  nmcli -g NAME,TYPE connection show | awk -F: '$2 == "802-11-wireless" {print $1}' \
+    | while IFS= read -r c; do timeout 45 nmcli connection up "$c" >/dev/null 2>&1 && logger -t bass-sentry-netwatch "reactivated $c"; done
+fi
 if [ "$n" -ge "$LIMIT_MINUTES" ]; then
   logger -t bass-sentry-netwatch "rebooting"
   systemctl reboot
