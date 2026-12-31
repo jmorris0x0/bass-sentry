@@ -1,9 +1,10 @@
-.PHONY: help install test lint format clean run stop all fleet-update fleet-os-config fleet-status fleet-logs
+.PHONY: help install test lint format clean run stop all fleet-update fleet-os-config fleet-harden fleet-status fleet-logs
 
 .DEFAULT_GOAL := help
 
 NODES ?= sound-pi-1 sound-pi-2 sound-pi-3
 SSH_USER ?= sound
+BASE ?= bass-mini.local
 SERVICE = bass_sentry_remote_node
 ADVERTISE_LABEL = com.bass-sentry.advertise
 ADVERTISE_PLIST = $(HOME)/Library/LaunchAgents/$(ADVERTISE_LABEL).plist
@@ -60,6 +61,9 @@ fleet-os-config: ## git pull + apply remote-node-os-config.sh (watchdog, RAM jou
 	@for h in $(NODES); do echo "== $$h =="; \
 	  ssh $(SSH_USER)@$$h.local 'cd bass-sentry && git pull --ff-only && sudo ./remote-node-os-config.sh' ; \
 	done
+
+fleet-harden: ## Diagnostics, watchdogs, latest code with rollback, via the base station (BASE=user@host, WATCH=1 waits for nodes)
+	BASE=$(BASE) SSH_USER=$(SSH_USER) ./fleet-harden.sh $(if $(WATCH),--watch) $(NODES)
 
 fleet-status: ## Show service state on every node
 	@for h in $(NODES); do printf "%-15s " $$h; \

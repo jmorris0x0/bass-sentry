@@ -20,8 +20,56 @@ Storage=volatile
 RuntimeMaxUse=50M
 EOL
 
+# Repair the root filesystem at boot after a power cut instead of stopping.
+CMDLINE_TXT=/boot/firmware/cmdline.txt
+[ -f "$CMDLINE_TXT" ] || CMDLINE_TXT=/boot/cmdline.txt
+grep -q 'fsck.repair=yes' "$CMDLINE_TXT" || sed -i '1 s/$/ fsck.repair=yes/' "$CMDLINE_TXT"
+
+# Reboot after 10 minutes without reaching the gateway. A stuck Wi-Fi driver
+# never recovers on its own; the watchdog doesn't fire because the system still runs.
+cat > /usr/local/sbin/bass-sentry-netwatch <<'EOL'
+#!/bin/bash
+LIMIT_MINUTES=10
+STATE=/run/bass-sentry-netwatch.count
+gw=$(ip route show default | awk '{print $3; exit}')
+if [ -n "$gw" ] && ping -c 3 -W 2 "$gw" >/dev/null 2>&1; then
+  rm -f "$STATE"
+  exit 0
+fi
+n=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$STATE"
+logger -t bass-sentry-netwatch "gateway ${gw:-none} unreachable for $n min"
+if [ "$n" -ge "$LIMIT_MINUTES" ]; then
+  logger -t bass-sentry-netwatch "rebooting"
+  systemctl reboot
+fi
+EOL
+chmod 755 /usr/local/sbin/bass-sentry-netwatch
+cat > /etc/systemd/system/bass-sentry-netwatch.service <<EOL
+[Unit]
+Description=Reboot if the network gateway stays unreachable
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bass-sentry-netwatch
+EOL
+cat > /etc/systemd/system/bass-sentry-netwatch.timer <<EOL
+[Unit]
+Description=Check network gateway every minute
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target
+EOL
+
 systemctl daemon-reexec
 systemctl restart systemd-journald
+systemctl enable --now bass-sentry-netwatch.timer
 
 echo "watchdog: $(systemctl show -p RuntimeWatchdogUSec --value), device: $(ls /dev/watchdog 2>/dev/null || echo 'none until reboot')"
 echo "journal: $(journalctl --header 2>/dev/null | grep -m1 'File path' || echo unknown)"
+echo "netwatch: $(systemctl is-active bass-sentry-netwatch.timer)"
+echo "fsck.repair: $(grep -o 'fsck.repair=yes' "$CMDLINE_TXT")"
