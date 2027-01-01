@@ -57,7 +57,7 @@ fleet-update: ## git pull + restart service on every node in $(NODES)
 	  ssh $(SSH_USER)@$$h.local 'cd bass-sentry && git pull --ff-only && sudo systemctl restart $(SERVICE)' ; \
 	done
 
-fleet-os-config: ## git pull + apply remote-node-os-config.sh (watchdog, RAM journal) on every node
+fleet-os-config: ## git pull + apply remote-node-os-config.sh (watchdogs, persistent journal) on every node
 	@for h in $(NODES); do echo "== $$h =="; \
 	  ssh $(SSH_USER)@$$h.local 'cd bass-sentry && git pull --ff-only && sudo ./remote-node-os-config.sh' ; \
 	done

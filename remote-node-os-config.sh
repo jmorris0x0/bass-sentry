@@ -12,12 +12,15 @@ cat > /etc/systemd/system.conf.d/watchdog.conf <<EOL
 RuntimeWatchdogSec=15
 EOL
 
-# Keep the journal in RAM to spare the SD card. Logs don't survive a reboot.
-mkdir -p /etc/systemd/journald.conf.d
-cat > /etc/systemd/journald.conf.d/volatile.conf <<EOL
+# Keep the journal on disk, capped, so the cause of a reboot survives it.
+# Synced once a minute to limit SD card writes.
+mkdir -p /etc/systemd/journald.conf.d /var/log/journal
+rm -f /etc/systemd/journald.conf.d/volatile.conf
+cat > /etc/systemd/journald.conf.d/persistent.conf <<EOL
 [Journal]
-Storage=volatile
-RuntimeMaxUse=50M
+Storage=persistent
+SystemMaxUse=64M
+SyncIntervalSec=1min
 EOL
 
 # Repair the root filesystem at boot after a power cut instead of stopping.
@@ -74,11 +77,35 @@ OnUnitActiveSec=1min
 WantedBy=timers.target
 EOL
 
+# Ship the system journal to the base station's Graylog (GELF UDP 12201).
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ -f "$SCRIPT_DIR/remote-node/logship.py" ]; then
+  install -m 755 "$SCRIPT_DIR/remote-node/logship.py" /usr/local/sbin/bass-sentry-logship
+  cat > /etc/systemd/system/bass-sentry-logship.service <<EOL
+[Unit]
+Description=Ship the system journal to the base station's Graylog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/bass-sentry-logship
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOL
+fi
+
 systemctl daemon-reexec
-systemctl restart systemd-journald
+systemctl restart systemd-journald && journalctl --flush
 systemctl enable --now bass-sentry-netwatch.timer
+if [ -f /etc/systemd/system/bass-sentry-logship.service ]; then
+  systemctl enable bass-sentry-logship.service
+  systemctl restart bass-sentry-logship.service
+fi
 
 echo "watchdog: $(systemctl show -p RuntimeWatchdogUSec --value), device: $(ls /dev/watchdog 2>/dev/null || echo 'none until reboot')"
 echo "journal: $(journalctl --header 2>/dev/null | grep -m1 'File path' || echo unknown)"
-echo "netwatch: $(systemctl is-active bass-sentry-netwatch.timer)"
+echo "netwatch: $(systemctl is-active bass-sentry-netwatch.timer), logship: $(systemctl is-active bass-sentry-logship.service 2>/dev/null)"
 echo "fsck.repair: $(grep -o 'fsck.repair=yes' "$CMDLINE_TXT")"
