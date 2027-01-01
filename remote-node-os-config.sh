@@ -28,10 +28,24 @@ CMDLINE_TXT=/boot/firmware/cmdline.txt
 [ -f "$CMDLINE_TXT" ] || CMDLINE_TXT=/boot/cmdline.txt
 grep -q 'fsck.repair=yes' "$CMDLINE_TXT" || sed -i '1 s/$/ fsck.repair=yes/' "$CMDLINE_TXT"
 
-# NetworkManager stops autoconnecting after a few failed associations
-# (it blames the PSK) and waits for a reboot. Retry forever instead.
-nmcli -g NAME,TYPE connection show | awk -F: '$2 == "802-11-wireless" {print $1}' \
-  | while IFS= read -r c; do nmcli connection modify "$c" connection.autoconnect-retries 0; done
+# The BCM4345 Wi-Fi firmware mishandles its own roaming and SAE/supplicant offload.
+# Current Raspberry Pi OS disables them in /lib/modprobe.d/rpi-brcmfmac.conf; older
+# images don't. Takes effect at the next driver load (reboot).
+[ -f /lib/modprobe.d/rpi-brcmfmac.conf ] \
+  || echo 'options brcmfmac roamoff=1 feature_disable=0x282000' > /etc/modprobe.d/brcmfmac.conf
+
+# Prefer 2.4 GHz via a copy of the Wi-Fi profile: on 5 GHz wpa_supplicant roams to farther
+# APs with wider channels, UAP-AC-Pro 5 GHz radios reject the Pi, and after a failed
+# association the driver fails every attempt until reboot. The original profile is an
+# any-band fallback that retries forever; the copy gives up after 3 failures.
+WIFI=$(nmcli -g NAME,TYPE connection show | awk -F: '$2 == "802-11-wireless" && $1 !~ /-2g$/ {print $1; exit}')
+if [ -n "$WIFI" ]; then
+  nmcli connection modify "$WIFI" 802-11-wireless.band "" connection.autoconnect-priority 0 \
+    connection.autoconnect-retries 0
+  nmcli -g NAME connection show | grep -qx "$WIFI-2g" || nmcli connection clone "$WIFI" "$WIFI-2g" >/dev/null
+  nmcli connection modify "$WIFI-2g" 802-11-wireless.band bg connection.autoconnect-priority 10 \
+    connection.autoconnect-retries 3
+fi
 
 # Re-activate Wi-Fi at 3 and 6 minutes without the gateway, reboot at 10. A stuck
 # Wi-Fi driver never recovers on its own; the watchdog doesn't fire because the system still runs.
@@ -78,7 +92,7 @@ WantedBy=timers.target
 EOL
 
 # Ship the system journal to the base station's Graylog (GELF UDP 12201).
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
 if [ -f "$SCRIPT_DIR/remote-node/logship.py" ]; then
   install -m 755 "$SCRIPT_DIR/remote-node/logship.py" /usr/local/sbin/bass-sentry-logship
   cat > /etc/systemd/system/bass-sentry-logship.service <<EOL
