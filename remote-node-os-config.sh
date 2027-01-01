@@ -48,8 +48,8 @@ n=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$STATE"
 logger -t bass-sentry-netwatch "gateway ${gw:-none} unreachable for $n min"
 if [ "$n" -eq 3 ] || [ "$n" -eq 6 ]; then
-  nmcli -g NAME,TYPE connection show | awk -F: '$2 == "802-11-wireless" {print $1}' \
-    | while IFS= read -r c; do timeout 45 nmcli connection up "$c" >/dev/null 2>&1 && logger -t bass-sentry-netwatch "reactivated $c"; done
+  # NetworkManager picks the highest-priority Wi-Fi profile it can reach.
+  timeout 60 nmcli device connect wlan0 >/dev/null 2>&1 && logger -t bass-sentry-netwatch "reconnected wlan0"
 fi
 if [ "$n" -ge "$LIMIT_MINUTES" ]; then
   logger -t bass-sentry-netwatch "rebooting"
